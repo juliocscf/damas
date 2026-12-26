@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Custom subtle wood grain textures via CSS gradients */
+.wood-board-frame {
+  background: linear-gradient(145deg, #5b331d 0%, #3d2011 55%, #2a150b 100%);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.6),
+    inset 0 1px 1px rgba(255, 225, 190, 0.16),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.wood-cell-dark-classic {
+  background-color: #9e6b43;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(55, 28, 12, 0.06) 0px,
+      rgba(55, 28, 12, 0.06) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(180deg, rgba(255, 235, 210, 0.05) 0%, rgba(40, 20, 8, 0.12) 100%);
+}
+
+.wood-cell-light-classic {
+  background-color: #f3e4cc;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(160, 120, 80, 0.04) 0px,
+      rgba(160, 120, 80, 0.04) 2px,
+      transparent 2px,
+      transparent 8px
+    ),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(210, 180, 140, 0.15) 100%);
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(217, 155, 92, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(217, 155, 92, 0.45);
+}
