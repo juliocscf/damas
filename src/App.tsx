@@ -23,6 +23,7 @@ import {
   createInitialBoard,
   getLegalMoves,
   opponentOf,
+  posToNotation,
 } from './engine/rules';
 import { evaluateBoard, getDifficultyParams, searchBestMove } from './engine/ai';
 import {
@@ -33,7 +34,7 @@ import {
 } from './engine/coach';
 import { PUZZLES } from './engine/puzzles';
 import type { Board, GameConfig, HistoryEntry, Move, Player } from './engine/types';
-import { BoardTheme, CheckersBoard } from './components/CheckersBoard';
+import { AIAnimState, BoardTheme, CheckersBoard } from './components/CheckersBoard';
 import { CoachPanel } from './components/CoachPanel';
 import { EvalBar } from './components/EvalBar';
 import { GameOverModal } from './components/GameOverModal';
@@ -123,6 +124,7 @@ export function App() {
 
   // Coach & AI state
   const [isAIThinking, setIsAIThinking] = useState(false);
+  const [aiAnimState, setAiAnimState] = useState<AIAnimState | null>(null);
   const [isAnalyzingHint, setIsAnalyzingHint] = useState(false);
   const [hintActive, setHintActive] = useState(false);
   const [advice, setAdvice] = useState<CoachAdvice | null>(null);
@@ -205,6 +207,7 @@ export function App() {
     setEvalLight(0);
     setTutorPending(null);
     setIsAIThinking(false);
+    setAiAnimState(null);
     setScreen('game');
   }, []);
 
@@ -236,12 +239,13 @@ export function App() {
     setAdvice(null);
     setEvalLight(Number((evaluateBoard(b, 'light', 'brazilian') / 100).toFixed(2)));
     setTutorPending(null);
+    setAiAnimState(null);
     setScreen('puzzle');
   }, []);
 
   // Commit a move onto the board, update history, sounds, eval, and check win/draw
   const commitMove = useCallback(
-    (move: Move, feedback?: MoveFeedback) => {
+    (move: Move, feedback?: MoveFeedback, silentSound = false) => {
       const boardBefore = board;
       const movingPiece = boardBefore[move.from.row][move.from.col];
       const nextBoard = applyMove(boardBefore, move);
@@ -268,12 +272,16 @@ export function App() {
       };
 
       // Sounds
-      if (move.promotes) playKingSound(soundEnabled);
-      else if (move.captures.length > 0) playCaptureSound(soundEnabled, move.captures.length);
-      else playMoveSound(soundEnabled);
+      if (!silentSound) {
+        if (move.promotes) playKingSound(soundEnabled);
+        else if (move.captures.length > 0) playCaptureSound(soundEnabled, move.captures.length);
+        else playMoveSound(soundEnabled);
+      } else if (move.promotes) {
+        playKingSound(soundEnabled);
+      }
 
       // Clock increment
-      if (clocks && config.incrementSeconds > 0) {
+      if (config.incrementSeconds > 0) {
         setClocks((prev) =>
           prev ? { ...prev, [turn]: prev[turn] + config.incrementSeconds } : null
         );
@@ -340,11 +348,15 @@ export function App() {
       config.mode,
       config.humanColor,
       soundEnabled,
-      clocks,
       screen,
       puzzleIndex,
     ]
   );
+
+  const commitMoveRef = useRef(commitMove);
+  commitMoveRef.current = commitMove;
+  const soundEnabledRef = useRef(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
 
   // Handle human clicking/completing a move on the board
   const handleHumanMove = useCallback(
@@ -389,23 +401,59 @@ export function App() {
     ]
   );
 
-  // AI Turn Execution
+  // AI Turn Execution with clear step-by-step visual animation
   useEffect(() => {
     if (screen !== 'game' || config.mode !== 'ai' || outcome.finished) return;
     if (turn === config.humanColor) return;
 
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const schedule = (fn: () => void, ms: number) => {
+      const id = setTimeout(() => {
+        if (!cancelled) fn();
+      }, ms);
+      timers.push(id);
+    };
+
     setIsAIThinking(true);
-    const delayMs = 340;
-    const timer = setTimeout(() => {
+    schedule(() => {
       const params = getDifficultyParams(config.aiDifficulty);
       const res = searchBestMove(board, turn, config.variant, params);
       setIsAIThinking(false);
-      if (res.bestMove) {
-        commitMove(res.bestMove);
-      }
-    }, delayMs);
 
-    return () => clearTimeout(timer);
+      const move = res.bestMove;
+      if (!move) return;
+
+      // Step -1: Highlight the piece the AI is about to move + preview arrow
+      setAiAnimState({ activeMove: move, currentStep: -1 });
+
+      const preMovePause = 480;
+      const perHopDuration = 620;
+
+      move.path.forEach((_, stepIdx) => {
+        schedule(() => {
+          setAiAnimState({ activeMove: move, currentStep: stepIdx });
+          if (move.captures[stepIdx]) {
+            playCaptureSound(soundEnabledRef.current, 1);
+          } else {
+            playMoveSound(soundEnabledRef.current);
+          }
+        }, preMovePause + stepIdx * perHopDuration);
+      });
+
+      const totalAnimDuration = preMovePause + move.path.length * perHopDuration + 320;
+      schedule(() => {
+        setAiAnimState(null);
+        commitMoveRef.current(move, undefined, true);
+      }, totalAnimDuration);
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      timers.forEach(clearTimeout);
+      setIsAIThinking(false);
+      setAiAnimState(null);
+    };
   }, [
     screen,
     config.mode,
@@ -415,12 +463,11 @@ export function App() {
     outcome.finished,
     turn,
     board,
-    commitMove,
   ]);
 
   // Countdown Clock Timer
   useEffect(() => {
-    if (screen !== 'game' || !clocks || outcome.finished || tutorPending) return;
+    if (screen !== 'game' || !clocks || outcome.finished || tutorPending || aiAnimState) return;
 
     const interval = setInterval(() => {
       setClocks((prev) => {
@@ -438,7 +485,7 @@ export function App() {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [screen, clocks, outcome.finished, tutorPending, turn, soundEnabled]);
+  }, [screen, clocks, outcome.finished, tutorPending, aiAnimState, turn, soundEnabled]);
 
   // Request Coach Hint ("Ver Dica")
   const handleRequestHint = useCallback(() => {
@@ -464,7 +511,7 @@ export function App() {
       startPuzzle(puzzleIndex);
       return;
     }
-    if (history.length === 0 || isAIThinking) return;
+    if (history.length === 0 || isAIThinking || aiAnimState !== null) return;
 
     let stepsBack = 1;
     if (config.mode === 'ai' && turn === config.humanColor && history.length >= 2) {
@@ -747,10 +794,52 @@ export function App() {
                   flipped={flipped}
                   theme={boardTheme}
                   highlightMovable={highlightMovable}
+                  showLastMoveArrow={true}
                   hintMove={hintActive && advice ? advice.bestMove : null}
                   lastMove={lastMove}
+                  aiAnimState={aiAnimState}
                   onExecuteMove={handleHumanMove}
                 />
+
+                {/* Clear Last Move Summary Pill */}
+                {screen !== 'puzzle' && (aiAnimState || history.length > 0) && (() => {
+                  const activeEntry = !aiAnimState && history.length > 0
+                    ? history[reviewIndex ?? history.length - 1]
+                    : null;
+                  const shownMove = aiAnimState?.activeMove ?? activeEntry?.move ?? null;
+                  if (!shownMove) return null;
+                  const isAIMove = aiAnimState
+                    ? true
+                    : config.mode === 'ai' && activeEntry?.player !== config.humanColor;
+                  const whoLabel = aiAnimState
+                    ? 'Computador jogando'
+                    : isAIMove
+                      ? 'Computador jogou'
+                      : activeEntry?.player === 'light'
+                        ? 'Brancas jogaram'
+                        : 'Escuras jogaram';
+                  const capturedSquares = shownMove.captures.map(posToNotation).join(', ');
+                  return (
+                    <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs bg-[#26150d] border border-orange-500/35 rounded-xl px-3 py-1.5 text-amber-100/90 max-w-[540px] mx-auto">
+                      <span className="inline-block w-2 h-2 rounded-full bg-orange-400 shrink-0" />
+                      <span>
+                        <strong>{whoLabel}:</strong>{' '}
+                        <span className="font-mono font-bold text-orange-300">
+                          {shownMove.notation}
+                        </span>
+                      </span>
+                      {shownMove.captures.length > 0 && (
+                        <span className="text-rose-300 font-semibold">
+                          • comeu {shownMove.captures.length}{' '}
+                          {shownMove.captures.length === 1 ? 'peça' : 'peças'} ({capturedSquares})
+                        </span>
+                      )}
+                      {shownMove.promotes && (
+                        <span className="text-amber-300 font-semibold">• virou Dama!</span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -782,7 +871,7 @@ export function App() {
                     ? () => setShowPuzzleTextHint((v) => !v)
                     : handleRequestHint
                 }
-                disabled={isAnalyzingHint || outcome.finished}
+                disabled={isAnalyzingHint || outcome.finished || isAIThinking || aiAnimState !== null}
                 className={[
                   'flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2.5 px-2 rounded-2xl border font-bold text-xs transition',
                   hintActive || showPuzzleTextHint
@@ -798,7 +887,8 @@ export function App() {
                 type="button"
                 onClick={handleUndo}
                 disabled={
-                  screen !== 'puzzle' && (history.length === 0 || isAIThinking)
+                  screen !== 'puzzle' &&
+                  (history.length === 0 || isAIThinking || aiAnimState !== null)
                 }
                 className="flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 py-2.5 px-2 rounded-2xl bg-[#2a1810] hover:bg-[#351f15] disabled:opacity-40 border border-amber-900/50 text-amber-100 font-semibold text-xs transition"
               >

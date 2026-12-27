@@ -6,6 +6,12 @@ import { BoardArrowOverlay } from './BoardArrowOverlay';
 
 export type BoardTheme = 'classic' | 'walnut' | 'emerald';
 
+export interface AIAnimState {
+  activeMove: Move;
+  /** -1 = origin highlighted before first hop; >= 0 = landed on path[currentStep] */
+  currentStep: number;
+}
+
 interface CheckersBoardProps {
   board: Board;
   legalMoves: Move[];
@@ -14,8 +20,10 @@ interface CheckersBoardProps {
   theme?: BoardTheme;
   showCoordinates?: boolean;
   highlightMovable?: boolean;
+  showLastMoveArrow?: boolean;
   hintMove?: Move | null;
   lastMove?: Move | null;
+  aiAnimState?: AIAnimState | null;
   onExecuteMove: (move: Move) => void;
 }
 
@@ -37,8 +45,10 @@ export const CheckersBoard: React.FC<CheckersBoardProps> = ({
   theme = 'classic',
   showCoordinates = true,
   highlightMovable = true,
+  showLastMoveArrow = true,
   hintMove = null,
   lastMove = null,
+  aiAnimState = null,
   onExecuteMove,
 }) => {
   const [selectedPos, setSelectedPos] = useState<Position | null>(null);
@@ -107,9 +117,16 @@ export const CheckersBoard: React.FC<CheckersBoardProps> = ({
     return unique;
   }, [candidateMoves, nextHopMap]);
 
-  // Pieces already jumped during pending multi-capture
+  // Pieces already jumped during pending multi-capture or AI animation
   const pendingCapturedKeys = useMemo(() => {
     const set = new Set<string>();
+    if (aiAnimState && aiAnimState.currentStep >= 0) {
+      for (let i = 0; i <= aiAnimState.currentStep; i++) {
+        const cap = aiAnimState.activeMove.captures[i];
+        if (cap) set.add(posKey(cap));
+      }
+      return set;
+    }
     if (pendingHops.length === 0 || candidateMoves.length === 0) return set;
     const sample = candidateMoves[0];
     for (let i = 0; i < pendingHops.length; i++) {
@@ -117,7 +134,17 @@ export const CheckersBoard: React.FC<CheckersBoardProps> = ({
       if (cap) set.add(posKey(cap));
     }
     return set;
-  }, [pendingHops, candidateMoves]);
+  }, [aiAnimState, pendingHops, candidateMoves]);
+
+  // Ghost markers for pieces captured in the most recent completed move
+  const lastCapturedKeys = useMemo(() => {
+    const set = new Set<string>();
+    if (!lastMove || aiAnimState) return set;
+    for (const cap of lastMove.captures) {
+      set.add(posKey(cap));
+    }
+    return set;
+  }, [lastMove, aiAnimState]);
 
   // Enemy pieces that would be captured on next hop
   const upcomingCaptureTargetKeys = useMemo(() => {
@@ -207,9 +234,24 @@ export const CheckersBoard: React.FC<CheckersBoardProps> = ({
                 const key = posKey(pos);
                 const playable = isPlayableSquare(row, col);
 
-                // Display piece: handle ghost position during mid-capture
+                // Display piece: handle ghost position during mid-capture or AI animation
                 let displayPiece = board[row][col];
-                if (pendingHops.length > 0 && selectedPiece) {
+                if (aiAnimState) {
+                  const animMove = aiAnimState.activeMove;
+                  const origPiece = board[animMove.from.row]?.[animMove.from.col] ?? null;
+                  if (aiAnimState.currentStep >= 0 && origPiece) {
+                    const animPos = animMove.path[aiAnimState.currentStep];
+                    if (samePos(pos, animMove.from)) {
+                      displayPiece = null;
+                    } else if (animPos && samePos(pos, animPos)) {
+                      const isFinalStep = aiAnimState.currentStep === animMove.path.length - 1;
+                      displayPiece = {
+                        ...origPiece,
+                        isKing: origPiece.isKing || (isFinalStep && animMove.promotes),
+                      };
+                    }
+                  }
+                } else if (pendingHops.length > 0 && selectedPiece) {
                   if (samePos(pos, selectedPos)) {
                     displayPiece = null;
                   } else if (samePos(pos, currentGhostPos)) {
@@ -217,16 +259,31 @@ export const CheckersBoard: React.FC<CheckersBoardProps> = ({
                   }
                 }
 
-                const isSelected = samePos(pos, currentGhostPos) && selectedPos !== null;
+                const isAIAnimCurrent =
+                  !!aiAnimState &&
+                  samePos(
+                    pos,
+                    aiAnimState.currentStep >= 0
+                      ? aiAnimState.activeMove.path[aiAnimState.currentStep]
+                      : aiAnimState.activeMove.from
+                  );
+                const isAIUpcomingCap =
+                  !!aiAnimState &&
+                  samePos(pos, aiAnimState.activeMove.captures[aiAnimState.currentStep + 1] ?? null);
+
+                const isSelected =
+                  (samePos(pos, currentGhostPos) && selectedPos !== null) || isAIAnimCurrent;
                 const isMovableOrigin =
                   interactive && pendingHops.length === 0 && movableOriginKeys.has(key);
                 const isNextTarget = nextHopMap.has(key) || directFinalMoveMap.has(key);
-                const isLastMoveFrom = lastMove && samePos(pos, lastMove.from);
-                const isLastMoveTo = lastMove && samePos(pos, lastMove.to);
+                const isLastMoveFrom = !aiAnimState && lastMove && samePos(pos, lastMove.from);
+                const isLastMoveTo = !aiAnimState && lastMove && samePos(pos, lastMove.to);
+                const isLastCaptured = lastCapturedKeys.has(key) && !displayPiece;
                 const isHintFrom = hintMove && samePos(pos, hintMove.from);
                 const isHintTo = hintMove && samePos(pos, hintMove.to);
                 const isPendingCap = pendingCapturedKeys.has(key);
-                const isUpcomingCapTarget = upcomingCaptureTargetKeys.has(key);
+                const isUpcomingCapTarget =
+                  (upcomingCaptureTargetKeys.has(key) && !isPendingCap) || isAIUpcomingCap;
 
                 // Show coordinate hints on outer edge squares
                 const isBottomDisplayRow = row === (flipped ? 0 : BOARD_SIZE - 1);
@@ -246,10 +303,20 @@ export const CheckersBoard: React.FC<CheckersBoardProps> = ({
                   >
                     {/* Subtle highlight overlays */}
                     {isLastMoveFrom && (
-                      <div className="absolute inset-0 bg-amber-400/20 pointer-events-none" />
+                      <div className="absolute inset-1 rounded-lg border-2 border-dashed border-orange-300/75 bg-orange-400/20 pointer-events-none" />
                     )}
                     {isLastMoveTo && (
-                      <div className="absolute inset-0 bg-emerald-400/25 pointer-events-none" />
+                      <div className="absolute inset-0 bg-orange-400/25 ring-2 ring-inset ring-orange-300/70 pointer-events-none" />
+                    )}
+                    {isLastCaptured && (
+                      <div
+                        className="absolute inset-0 flex items-center justify-center bg-rose-500/20 pointer-events-none z-10"
+                        title="Peça capturada no último lance"
+                      >
+                        <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-rose-600/80 border border-rose-200/80 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center shadow">
+                          ✕
+                        </span>
+                      </div>
                     )}
                     {isHintFrom && (
                       <div className="absolute inset-0 bg-sky-400/30 pointer-events-none" />
@@ -326,8 +393,14 @@ export const CheckersBoard: React.FC<CheckersBoardProps> = ({
             )}
           </div>
 
-          {/* Directional SVG Arrow Overlay for Coach Hint / Last Move */}
-          {hintMove && <BoardArrowOverlay move={hintMove} flipped={flipped} variant="hint" />}
+          {/* Directional SVG Arrow Overlay for Coach Hint / AI Animation / Last Move */}
+          {aiAnimState ? (
+            <BoardArrowOverlay move={aiAnimState.activeMove} flipped={flipped} variant="last" />
+          ) : hintMove ? (
+            <BoardArrowOverlay move={hintMove} flipped={flipped} variant="hint" />
+          ) : showLastMoveArrow && lastMove ? (
+            <BoardArrowOverlay move={lastMove} flipped={flipped} variant="last" />
+          ) : null}
         </div>
       </div>
 

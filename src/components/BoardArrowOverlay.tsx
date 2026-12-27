@@ -26,7 +26,7 @@ export const BoardArrowOverlay: React.FC<BoardArrowOverlayProps> = ({
   const points = [move.from, ...move.path].map((p) => toPercentCoord(p, flipped));
   const pointsAttr = points.map((p) => `${p.x},${p.y}`).join(' ');
   const isHint = variant === 'hint';
-  const strokeColor = isHint ? '#38bdf8' : '#f59e0b';
+  const strokeColor = isHint ? '#38bdf8' : '#fb923c';
   const markerId = isHint ? 'arrowhead-hint' : 'arrowhead-last';
 
   return (
@@ -59,28 +59,27 @@ export const BoardArrowOverlay: React.FC<BoardArrowOverlayProps> = ({
         points={pointsAttr}
         fill="none"
         stroke={strokeColor}
-        strokeWidth={isHint ? '2.1' : '1.4'}
+        strokeWidth={isHint ? '2.1' : '1.65'}
         strokeLinecap="round"
         strokeLinejoin="round"
-        strokeOpacity={isHint ? 0.92 : 0.45}
-        strokeDasharray={isHint ? undefined : '2.2 1.8'}
+        strokeOpacity={isHint ? 0.92 : 0.78}
+        strokeDasharray={isHint ? undefined : '2.4 1.5'}
         markerEnd={`url(#${markerId})`}
-        filter={isHint ? 'url(#arrow-glow)' : undefined}
+        filter="url(#arrow-glow)"
       />
 
-      {/* Intermediate hop dots for multi-capture hints */}
-      {isHint &&
-        points.slice(1, -1).map((pt, idx) => (
-          <circle
-            key={idx}
-            cx={pt.x}
-            cy={pt.y}
-            r="1.9"
-            fill="#0284c7"
-            stroke="#e0f2fe"
-            strokeWidth="0.6"
-          />
-        ))}
+      {/* Intermediate hop dots for multi-captures */}
+      {points.slice(1, -1).map((pt, idx) => (
+        <circle
+          key={idx}
+          cx={pt.x}
+          cy={pt.y}
+          r="1.9"
+          fill={isHint ? '#0284c7' : '#ea580c'}
+          stroke={isHint ? '#e0f2fe' : '#ffedd5'}
+          strokeWidth="0.6"
+        />
+      ))}
     </svg>
   );
 };
